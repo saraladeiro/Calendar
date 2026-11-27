@@ -1,0 +1,6 @@
+{
+  "name": "Calendário",
+  "description": "Aplicação minimalista para organizar o calendário anual de jogos, arbitragens, torneios e reuniões e controlar rendimentos em euros.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
