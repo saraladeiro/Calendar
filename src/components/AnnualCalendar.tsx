@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Grid3X3, Maximize2, Plus } from 'lucide-react';
-import type { CalendarEvent } from '../types/calendar';
+import {
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  Grid3X3,
+  Maximize2,
+  Plus,
+} from 'lucide-react';
+import type {
+  CalendarEvent,
+  EventType,
+  PaymentStatus,
+  StatusFilter,
+  TypeFilter,
+} from '../types/calendar';
 import { EVENT_TYPE_LIST, EVENT_TYPE_THEME } from '../utils/eventTypeTheme';
 import {
   MONTHS_PT,
@@ -53,6 +66,8 @@ export function AnnualCalendar({
   const [calendarMode, setCalendarMode] = useState<'annual' | 'monthly'>('annual');
   const [focusedMonth, setFocusedMonth] = useState<number>(() => new Date().getMonth());
   const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('Todos');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('Todos');
 
   useEffect(() => {
     const now = new Date();
@@ -63,10 +78,50 @@ export function AnnualCalendar({
 
   const todayISO = getTodayISO();
 
+  const hasActiveFilter = typeFilter !== 'Todos' || statusFilter !== 'Todos';
+
+  const toggleTypeFilter = (type: EventType) => {
+    if (typeFilter === type) {
+      setTypeFilter('Todos');
+      return;
+    }
+    setTypeFilter(type);
+    if (type === 'Reunião') {
+      setStatusFilter('Todos');
+    }
+  };
+
+  const toggleStatusFilter = (status: PaymentStatus) => {
+    if (statusFilter === status) {
+      setStatusFilter('Todos');
+      return;
+    }
+    setStatusFilter(status);
+    if (typeFilter === 'Reunião') {
+      setTypeFilter('Todos');
+    }
+  };
+
+  const resetFilters = () => {
+    setTypeFilter('Todos');
+    setStatusFilter('Todos');
+  };
+
+  const filteredEvents = useMemo(() => {
+    return events.filter((ev) => {
+      if (typeFilter !== 'Todos' && ev.type !== typeFilter) return false;
+      if (statusFilter !== 'Todos') {
+        if (ev.type === 'Reunião') return false;
+        if (ev.status !== statusFilter) return false;
+      }
+      return true;
+    });
+  }, [events, typeFilter, statusFilter]);
+
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
     const yearPrefix = `${year}-`;
-    for (const ev of events) {
+    for (const ev of filteredEvents) {
       for (const iso of expandEventDates(ev.date, ev.endDate)) {
         if (!iso.startsWith(yearPrefix)) continue;
         const existing = map.get(iso);
@@ -78,7 +133,7 @@ export function AnnualCalendar({
       }
     }
     return map;
-  }, [events, year]);
+  }, [filteredEvents, year]);
 
   const monthTotals = useMemo(() => {
     const totals = Array.from({ length: 12 }, () => ({
@@ -88,7 +143,7 @@ export function AnnualCalendar({
       count: 0,
     }));
     const yearPrefix = `${year}-`;
-    for (const ev of events) {
+    for (const ev of filteredEvents) {
       if (!ev.date.startsWith(yearPrefix)) continue;
       const parts = ev.date.split('-');
       const mIdx = Number(parts[1]) - 1;
@@ -105,7 +160,7 @@ export function AnnualCalendar({
       }
     }
     return totals;
-  }, [events, year]);
+  }, [filteredEvents, year]);
 
   const openMonthDetail = (monthIndex: number) => {
     setFocusedMonth(monthIndex);
@@ -236,59 +291,160 @@ export function AnnualCalendar({
           })}
         </div>
 
-        {/* Mobile Legend: Types + Payment Status */}
+        {/* Mobile Interactive Legend (also acts as filter) */}
         <div className="pt-3 border-t border-slate-100 space-y-2 text-xs text-slate-600">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {EVENT_TYPE_LIST.map((type) => (
-              <span key={type} className="inline-flex items-center gap-1.5">
-                <span
-                  className={`w-2 h-2 rounded-full ${EVENT_TYPE_THEME[type].dotClass}`}
-                  aria-hidden="true"
-                />
-                <span>{type}</span>
-              </span>
-            ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {EVENT_TYPE_LIST.map((type) => {
+              const active = typeFilter === type;
+              const dimmed = typeFilter !== 'Todos' && !active;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => toggleTypeFilter(type)}
+                  aria-pressed={active}
+                  className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-xs transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? `${EVENT_TYPE_THEME[type].activeButtonClass} font-semibold`
+                      : `bg-white border-transparent text-slate-600 hover:bg-slate-100 ${
+                          dimmed ? 'opacity-55' : ''
+                        }`
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${EVENT_TYPE_THEME[type].dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{type}</span>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
-            <div className="flex items-center gap-3">
-              <span className="inline-flex items-center gap-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => toggleStatusFilter('Pago')}
+                aria-pressed={statusFilter === 'Pago'}
+                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                  statusFilter === 'Pago'
+                    ? 'bg-emerald-50 text-[#065F46] border-[#059669] font-semibold'
+                    : `bg-white border-transparent text-slate-600 hover:bg-slate-100 ${
+                        statusFilter !== 'Todos' ? 'opacity-55' : ''
+                      }`
+                }`}
+              >
                 <span className="w-2.5 h-2.5 rounded-xs bg-emerald-100 border border-emerald-300" aria-hidden="true" />
                 <span>Pago</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleStatusFilter('Pendente')}
+                aria-pressed={statusFilter === 'Pendente'}
+                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                  statusFilter === 'Pendente'
+                    ? 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f] font-semibold'
+                    : `bg-white border-transparent text-slate-600 hover:bg-slate-100 ${
+                        statusFilter !== 'Todos' ? 'opacity-55' : ''
+                      }`
+                }`}
+              >
                 <span className="w-2.5 h-2.5 rounded-xs bg-[#FEF9E7] border border-[#f2bf3f]" aria-hidden="true" />
                 <span>Pendente</span>
-              </span>
+              </button>
             </div>
-            <span className="text-slate-400">Toque num dia</span>
+            {hasActiveFilter ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="text-xs font-medium text-[#0F172A] underline underline-offset-2 cursor-pointer shrink-0"
+              >
+                Limpar
+              </button>
+            ) : (
+              <span className="text-slate-400">Toque para filtrar</span>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Desktop / Tablet: Legend + Mode Switch + 12-Month or Detailed Monthly View */}
+      {/* Desktop / Tablet: Interactive Legend Filter + Mode Switch + 12-Month or Detailed Monthly View */}
       <div className="hidden md:block space-y-5">
         <div className="flex flex-row items-center justify-between gap-3 bg-white border border-[#E2E8F0] rounded-xl px-4 py-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600">
-            <span className="font-medium text-[#0F172A]">Tipos:</span>
-            {EVENT_TYPE_LIST.map((type) => (
-              <span key={type} className="inline-flex items-center gap-1.5">
-                <span
-                  className={`w-2.5 h-2.5 rounded-full ${EVENT_TYPE_THEME[type].dotClass}`}
-                  aria-hidden="true"
-                />
-                <span>{type}</span>
-              </span>
-            ))}
-            <span className="text-slate-300" aria-hidden="true">|</span>
-            <span className="font-medium text-[#0F172A]">Estado:</span>
-            <span className="inline-flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+            <span className="font-medium text-[#0F172A] mr-0.5">Tipos:</span>
+            {EVENT_TYPE_LIST.map((type) => {
+              const active = typeFilter === type;
+              const dimmed = typeFilter !== 'Todos' && !active;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => toggleTypeFilter(type)}
+                  aria-pressed={active}
+                  title={active ? `Remover filtro ${type}` : `Filtrar por ${type}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? `${EVENT_TYPE_THEME[type].activeButtonClass} font-semibold`
+                      : `bg-white border-transparent text-slate-600 hover:bg-slate-100 hover:text-[#0F172A] ${
+                          dimmed ? 'opacity-55' : ''
+                        }`
+                  }`}
+                >
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ${EVENT_TYPE_THEME[type].dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{type}</span>
+                </button>
+              );
+            })}
+
+            <span className="text-slate-300 mx-1" aria-hidden="true">|</span>
+
+            <span className="font-medium text-[#0F172A] mr-0.5">Estado:</span>
+            <button
+              type="button"
+              onClick={() => toggleStatusFilter('Pago')}
+              aria-pressed={statusFilter === 'Pago'}
+              title={statusFilter === 'Pago' ? 'Remover filtro Pago' : 'Filtrar por Pago'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                statusFilter === 'Pago'
+                  ? 'bg-emerald-50 text-[#065F46] border-[#059669] font-semibold'
+                  : `bg-white border-transparent text-slate-600 hover:bg-slate-100 hover:text-[#0F172A] ${
+                      statusFilter !== 'Todos' ? 'opacity-55' : ''
+                    }`
+              }`}
+            >
               <span className="w-2.5 h-2.5 rounded-xs bg-emerald-100 border border-emerald-300" aria-hidden="true" />
               <span>Pago</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5">
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleStatusFilter('Pendente')}
+              aria-pressed={statusFilter === 'Pendente'}
+              title={statusFilter === 'Pendente' ? 'Remover filtro Pendente' : 'Filtrar por Pendente'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                statusFilter === 'Pendente'
+                  ? 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f] font-semibold'
+                  : `bg-white border-transparent text-slate-600 hover:bg-slate-100 hover:text-[#0F172A] ${
+                      statusFilter !== 'Todos' ? 'opacity-55' : ''
+                    }`
+              }`}
+            >
               <span className="w-2.5 h-2.5 rounded-xs bg-[#FEF9E7] border border-[#f2bf3f]" aria-hidden="true" />
               <span>Pendente</span>
-            </span>
+            </button>
+
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="ml-1.5 text-xs font-medium text-[#0F172A] underline underline-offset-2 hover:text-slate-600 whitespace-nowrap cursor-pointer"
+              >
+                Limpar
+              </button>
+            )}
           </div>
 
           <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
