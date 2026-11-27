@@ -1,8 +1,28 @@
 import { useEffect, useState } from 'react';
-import { Calendar, CheckCircle2, Clock, Trophy, Users, Waves, X } from 'lucide-react';
+import {
+  Calendar,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Trophy,
+  Users,
+  Waves,
+  X,
+} from 'lucide-react';
 import type { CalendarEvent, EventType, PaymentStatus } from '../types/calendar';
 import { EVENT_TYPE_THEME } from '../utils/eventTypeTheme';
-import { formatDatePT, getEventDayCount, getTodayISO } from '../utils/formatters';
+import {
+  MONTHS_PT,
+  WEEKDAYS_SHORT_PT,
+  formatDatePT,
+  formatDateRangePT,
+  getDaysInMonth,
+  getEventDayCount,
+  getFirstWeekdayMondayOffset,
+  getTodayISO,
+  toISODate,
+} from '../utils/formatters';
 
 interface EventFormModalProps {
   isOpen: boolean;
@@ -66,12 +86,15 @@ export function EventFormModal({
   const [status, setStatus] = useState<PaymentStatus>('Pendente');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [calendarTarget, setCalendarTarget] = useState<'start' | 'end'>('start');
+  const [calendarYear, setCalendarYear] = useState<number>(() => new Date().getFullYear());
+  const [calendarMonth, setCalendarMonth] = useState<number>(() => new Date().getMonth());
 
   const isMeeting = type === 'Reunião';
   const parsedStartIso = parseDatePTInput(dateInput);
   const parsedEndIso = endDateInput.trim() ? parseDatePTInput(endDateInput) : null;
-  const parsedIsoForStartPicker = parsedStartIso ?? getTodayISO();
-  const parsedIsoForEndPicker = parsedEndIso ?? parsedIsoForStartPicker;
+  const todayISO = getTodayISO();
 
   const daySpanCount =
     parsedStartIso && parsedEndIso && parsedEndIso > parsedStartIso
@@ -80,6 +103,9 @@ export function EventFormModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    const initialStart = editingEvent ? editingEvent.date : defaultDate || getTodayISO();
+    const [sy, sm] = initialStart.split('-').map(Number);
+
     if (editingEvent) {
       setDateInput(formatDatePT(editingEvent.date));
       setEndDateInput(
@@ -97,7 +123,7 @@ export function EventFormModal({
       setStatus(editingEvent.status);
       setNotes(editingEvent.notes);
     } else {
-      setDateInput(formatDatePT(defaultDate || getTodayISO()));
+      setDateInput(formatDatePT(initialStart));
       setEndDateInput('');
       setTitle('');
       setType('Jogo');
@@ -105,6 +131,12 @@ export function EventFormModal({
       setStatus('Pendente');
       setNotes('');
     }
+    if (sy && sm) {
+      setCalendarYear(sy);
+      setCalendarMonth(sm - 1);
+    }
+    setIsCalendarOpen(false);
+    setCalendarTarget('start');
     setError(null);
   }, [isOpen, editingEvent, defaultDate]);
 
@@ -131,6 +163,69 @@ export function EventFormModal({
     const iso = parseDatePTInput(endDateInput);
     if (iso) {
       setEndDateInput(formatDatePT(iso));
+    }
+  };
+
+  const openCalendarFor = (target: 'start' | 'end') => {
+    if (isCalendarOpen && calendarTarget === target) {
+      setIsCalendarOpen(false);
+      return;
+    }
+    const anchorIso =
+      target === 'end'
+        ? parsedEndIso || parsedStartIso || todayISO
+        : parsedStartIso || todayISO;
+    const [y, m] = anchorIso.split('-').map(Number);
+    if (y && m) {
+      setCalendarYear(y);
+      setCalendarMonth(m - 1);
+    }
+    setCalendarTarget(target);
+    setIsCalendarOpen(true);
+  };
+
+  const handlePrevCalendarMonth = () => {
+    if (calendarMonth === 0) {
+      setCalendarYear((y) => y - 1);
+      setCalendarMonth(11);
+    } else {
+      setCalendarMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextCalendarMonth = () => {
+    if (calendarMonth === 11) {
+      setCalendarYear((y) => y + 1);
+      setCalendarMonth(0);
+    } else {
+      setCalendarMonth((m) => m + 1);
+    }
+  };
+
+  const handleJumpToToday = () => {
+    const [y, m] = todayISO.split('-').map(Number);
+    if (y && m) {
+      setCalendarYear(y);
+      setCalendarMonth(m - 1);
+    }
+  };
+
+  const handleCalendarDayClick = (iso: string) => {
+    if (calendarTarget === 'start') {
+      setDateInput(formatDatePT(iso));
+      if (parsedEndIso && parsedEndIso <= iso) {
+        setEndDateInput('');
+      }
+      setCalendarTarget('end');
+    } else {
+      if (!parsedStartIso || iso < parsedStartIso) {
+        setDateInput(formatDatePT(iso));
+        setEndDateInput('');
+      } else if (iso === parsedStartIso) {
+        setEndDateInput('');
+      } else {
+        setEndDateInput(formatDatePT(iso));
+      }
     }
   };
 
@@ -271,89 +366,252 @@ export function EventFormModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="event-date"
-                className="block text-xs font-medium text-slate-700 mb-1.5"
-              >
-                Data de início (dd/mm/aaaa)
-              </label>
-              <div className="relative">
-                <input
-                  id="event-date"
-                  type="text"
-                  inputMode="numeric"
-                  value={dateInput}
-                  onChange={(e) => setDateInput(e.target.value)}
-                  onBlur={handleDateBlur}
-                  placeholder="dd/mm/aaaa"
-                  required
-                  className="w-full pl-3 pr-10 py-2 text-sm text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg tabular-nums placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172A]"
-                />
-                <div
-                  className="absolute inset-y-0 right-0 w-9 flex items-center justify-center text-slate-400 hover:text-[#0F172A]"
-                  title="Selecionar data de início no calendário"
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="event-date"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  <Calendar className="w-4 h-4 pointer-events-none" aria-hidden="true" />
+                  Data de início
+                </label>
+                <div className="relative">
                   <input
-                    type="date"
-                    aria-label="Escolher data de início no calendário"
-                    value={parsedIsoForStartPicker}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        setDateInput(formatDatePT(e.target.value));
-                      }
-                    }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    id="event-date"
+                    type="text"
+                    inputMode="numeric"
+                    value={dateInput}
+                    onChange={(e) => setDateInput(e.target.value)}
+                    onBlur={handleDateBlur}
+                    placeholder="dd/mm/aaaa"
+                    required
+                    className="w-full pl-3 pr-10 py-2 text-sm text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg tabular-nums placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172A]"
                   />
+                  <button
+                    type="button"
+                    onClick={() => openCalendarFor('start')}
+                    aria-expanded={isCalendarOpen && calendarTarget === 'start'}
+                    aria-label="Abrir calendário para data de início"
+                    title="Selecionar data de início no calendário"
+                    className={`absolute inset-y-1 right-1 w-8 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                      isCalendarOpen && calendarTarget === 'start'
+                        ? 'bg-[#0F172A] text-white'
+                        : 'text-slate-400 hover:text-[#0F172A] hover:bg-slate-100'
+                    }`}
+                  >
+                    <Calendar className="w-4 h-4" aria-hidden="true" />
+                  </button>
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="event-end-date"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Data de fim (opcional)
+                </label>
+                <div className="relative">
+                  <input
+                    id="event-end-date"
+                    type="text"
+                    inputMode="numeric"
+                    value={endDateInput}
+                    onChange={(e) => setEndDateInput(e.target.value)}
+                    onBlur={handleEndDateBlur}
+                    placeholder="dd/mm/aaaa"
+                    className={`w-full pl-3 py-2 text-sm text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg tabular-nums placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172A] ${
+                      endDateInput ? 'pr-16' : 'pr-10'
+                    }`}
+                  />
+                  <div className="absolute inset-y-1 right-1 flex items-center gap-0.5">
+                    {endDateInput && (
+                      <button
+                        type="button"
+                        onClick={() => setEndDateInput('')}
+                        aria-label="Limpar data de fim"
+                        title="Limpar data de fim"
+                        className="w-7 h-7 flex items-center justify-center rounded-md text-slate-400 hover:text-[#0F172A] hover:bg-slate-100 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openCalendarFor('end')}
+                      aria-expanded={isCalendarOpen && calendarTarget === 'end'}
+                      aria-label="Abrir calendário para data de fim"
+                      title="Selecionar data de fim no calendário"
+                      className={`w-8 h-7 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                        isCalendarOpen && calendarTarget === 'end'
+                          ? 'bg-[#0F172A] text-white'
+                          : 'text-slate-400 hover:text-[#0F172A] hover:bg-slate-100'
+                      }`}
+                    >
+                      <Calendar className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+                {daySpanCount > 1 && (
+                  <p className="mt-1 text-[11px] font-medium text-[#0369A1] tabular-nums">
+                    Evento de {daySpanCount} dias
+                  </p>
+                )}
               </div>
             </div>
 
-            <div>
-              <label
-                htmlFor="event-end-date"
-                className="block text-xs font-medium text-slate-700 mb-1.5"
+            {isCalendarOpen && (
+              <div
+                aria-label="Seletor de datas no calendário"
+                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3.5 space-y-3"
               >
-                Data de fim (opcional)
-              </label>
-              <div className="relative">
-                <input
-                  id="event-end-date"
-                  type="text"
-                  inputMode="numeric"
-                  value={endDateInput}
-                  onChange={(e) => setEndDateInput(e.target.value)}
-                  onBlur={handleEndDateBlur}
-                  placeholder="dd/mm/aaaa (se vários dias)"
-                  className="w-full pl-3 pr-10 py-2 text-sm text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg tabular-nums placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172A]"
-                />
-                <div
-                  className="absolute inset-y-0 right-0 w-9 flex items-center justify-center text-slate-400 hover:text-[#0F172A]"
-                  title="Selecionar data de fim no calendário"
-                >
-                  <Calendar className="w-4 h-4 pointer-events-none" aria-hidden="true" />
-                  <input
-                    type="date"
-                    aria-label="Escolher data de fim no calendário"
-                    min={parsedIsoForStartPicker}
-                    value={parsedIsoForEndPicker}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        setEndDateInput(formatDatePT(e.target.value));
-                      }
-                    }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
+                {/* Calendar Header: Target Switch + Month Navigation */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#E2E8F0]">
+                  <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setCalendarTarget('start')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        calendarTarget === 'start'
+                          ? 'bg-white text-[#0F172A] shadow-xs'
+                          : 'text-slate-600 hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Início
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarTarget('end')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        calendarTarget === 'end'
+                          ? 'bg-white text-[#0F172A] shadow-xs'
+                          : 'text-slate-600 hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Fim (multi-dia)
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleJumpToToday}
+                      className="px-2 py-1 text-xs font-medium text-slate-600 hover:text-[#0F172A] hover:bg-white rounded-md transition-colors cursor-pointer"
+                    >
+                      Hoje
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrevCalendarMonth}
+                      aria-label="Mês anterior"
+                      className="p-1.5 rounded-md border border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="min-w-[110px] text-center text-xs font-semibold text-[#0F172A] tabular-nums">
+                      {MONTHS_PT[calendarMonth]} {calendarYear}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleNextCalendarMonth}
+                      aria-label="Próximo mês"
+                      className="p-1.5 rounded-md border border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Weekday Header */}
+                <div className="grid grid-cols-7 gap-1">
+                  {WEEKDAYS_SHORT_PT.map((dayLabel) => (
+                    <div
+                      key={dayLabel}
+                      className="text-center text-[11px] font-medium text-slate-500 py-0.5"
+                    >
+                      {dayLabel}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Days Grid */}
+                <div className="grid grid-cols-7 gap-1">
+                  {(() => {
+                    const daysInMonth = getDaysInMonth(calendarYear, calendarMonth);
+                    const offset = getFirstWeekdayMondayOffset(calendarYear, calendarMonth);
+                    const effectiveEnd =
+                      parsedStartIso && parsedEndIso && parsedEndIso > parsedStartIso
+                        ? parsedEndIso
+                        : null;
+
+                    return (
+                      <>
+                        {Array.from({ length: offset }).map((_, emptyIdx) => (
+                          <div key={`cal-empty-${emptyIdx}`} className="h-8" />
+                        ))}
+
+                        {Array.from({ length: daysInMonth }).map((_, dayIdx) => {
+                          const day = dayIdx + 1;
+                          const iso = toISODate(calendarYear, calendarMonth, day);
+                          const isStart = parsedStartIso === iso;
+                          const isEnd = effectiveEnd === iso;
+                          const isInRange =
+                            Boolean(parsedStartIso && effectiveEnd) &&
+                            iso > parsedStartIso! &&
+                            iso < effectiveEnd!;
+                          const isToday = iso === todayISO;
+
+                          let dayClass =
+                            'bg-white text-slate-700 border border-transparent hover:border-[#E2E8F0] hover:bg-slate-100';
+
+                          if (isStart || isEnd) {
+                            dayClass =
+                              'bg-[#0F172A] text-white border border-[#0F172A] font-semibold';
+                          } else if (isInRange) {
+                            dayClass =
+                              'bg-slate-200/80 text-[#0F172A] border border-slate-300 font-medium hover:bg-slate-200';
+                          } else if (isToday) {
+                            dayClass =
+                              'bg-white text-[#0F172A] border border-[#0F172A] font-semibold hover:bg-slate-100';
+                          }
+
+                          return (
+                            <button
+                              key={iso}
+                              type="button"
+                              onClick={() => handleCalendarDayClick(iso)}
+                              aria-label={`${day} de ${MONTHS_PT[calendarMonth]} de ${calendarYear}`}
+                              aria-pressed={isStart || isEnd || isInRange}
+                              className={`h-8 rounded-md text-xs tabular-nums flex items-center justify-center transition-colors cursor-pointer ${dayClass}`}
+                            >
+                              {day}
+                            </button>
+                          );
+                        })}
+                      </>
+                    );
+                  })()}
+                </div>
+
+                {/* Calendar Footer */}
+                <div className="pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-600 tabular-nums">
+                    {parsedStartIso
+                      ? daySpanCount > 1 && parsedEndIso
+                        ? `${formatDateRangePT(parsedStartIso, parsedEndIso)} · ${daySpanCount} dias`
+                        : `${formatDatePT(parsedStartIso)} · 1 dia`
+                      : 'Selecione um dia'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsCalendarOpen(false)}
+                    className="px-2.5 py-1 text-xs font-medium text-[#0F172A] bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    Fechar calendário
+                  </button>
                 </div>
               </div>
-              {daySpanCount > 1 && (
-                <p className="mt-1 text-[11px] font-medium text-[#0369A1] tabular-nums">
-                  Evento de {daySpanCount} dias
-                </p>
-              )}
-            </div>
+            )}
           </div>
 
           <div>
