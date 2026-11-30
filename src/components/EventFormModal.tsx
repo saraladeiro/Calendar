@@ -21,6 +21,7 @@ import {
   getEventDayCount,
   getFirstWeekdayMondayOffset,
   getTodayISO,
+  parseDatePTInput,
   toISODate,
 } from '../utils/formatters';
 
@@ -37,6 +38,7 @@ interface EventFormModalProps {
     type: EventType;
     amount: number;
     status: PaymentStatus;
+    paidDate?: string;
     notes: string;
   }) => void;
 }
@@ -46,30 +48,6 @@ const EVENT_TYPES: { value: EventType; label: string; icon: typeof Trophy }[] = 
   { value: 'Reunião', label: 'Reunião', icon: Users },
   { value: 'Torneio', label: 'Torneio', icon: Waves },
 ];
-
-function parseDatePTInput(raw: string): string | null {
-  const match = raw.trim().match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})$/);
-  if (!match) return null;
-
-  const day = Number(match[1]);
-  const month = Number(match[2]);
-  const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
-
-  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1900 || year > 2100) {
-    return null;
-  }
-
-  const candidate = new Date(year, month - 1, day);
-  if (
-    candidate.getFullYear() !== year ||
-    candidate.getMonth() !== month - 1 ||
-    candidate.getDate() !== day
-  ) {
-    return null;
-  }
-
-  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
 
 export function EventFormModal({
   isOpen,
@@ -84,16 +62,21 @@ export function EventFormModal({
   const [type, setType] = useState<EventType>('Jogo');
   const [amountStr, setAmountStr] = useState('');
   const [status, setStatus] = useState<PaymentStatus>('Pendente');
+  const [paidDateInput, setPaidDateInput] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [calendarTarget, setCalendarTarget] = useState<'start' | 'end'>('start');
   const [calendarYear, setCalendarYear] = useState<number>(() => new Date().getFullYear());
   const [calendarMonth, setCalendarMonth] = useState<number>(() => new Date().getMonth());
+  const [isPaidCalOpen, setIsPaidCalOpen] = useState(false);
+  const [paidCalYear, setPaidCalYear] = useState<number>(() => new Date().getFullYear());
+  const [paidCalMonth, setPaidCalMonth] = useState<number>(() => new Date().getMonth());
 
   const isMeeting = type === 'Reunião';
   const parsedStartIso = parseDatePTInput(dateInput);
   const parsedEndIso = endDateInput.trim() ? parseDatePTInput(endDateInput) : null;
+  const parsedPaidIso = paidDateInput.trim() ? parseDatePTInput(paidDateInput) : null;
   const todayISO = getTodayISO();
 
   const daySpanCount =
@@ -121,6 +104,13 @@ export function EventFormModal({
           : String(editingEvent.amount)
       );
       setStatus(editingEvent.status);
+      setPaidDateInput(
+        editingEvent.type !== 'Reunião' &&
+          editingEvent.status === 'Pago' &&
+          editingEvent.paidDate
+          ? formatDatePT(editingEvent.paidDate)
+          : ''
+      );
       setNotes(editingEvent.notes);
     } else {
       setDateInput(formatDatePT(initialStart));
@@ -129,13 +119,20 @@ export function EventFormModal({
       setType('Jogo');
       setAmountStr('');
       setStatus('Pendente');
+      setPaidDateInput('');
       setNotes('');
     }
     if (sy && sm) {
       setCalendarYear(sy);
       setCalendarMonth(sm - 1);
     }
+    const [ty, tm] = getTodayISO().split('-').map(Number);
+    if (ty && tm) {
+      setPaidCalYear(ty);
+      setPaidCalMonth(tm - 1);
+    }
     setIsCalendarOpen(false);
+    setIsPaidCalOpen(false);
     setCalendarTarget('start');
     setError(null);
   }, [isOpen, editingEvent, defaultDate]);
@@ -229,6 +226,26 @@ export function EventFormModal({
     }
   };
 
+  const handlePaidDateBlur = () => {
+    if (!paidDateInput.trim()) return;
+    const iso = parseDatePTInput(paidDateInput);
+    if (iso) {
+      setPaidDateInput(formatDatePT(iso));
+    }
+  };
+
+  const togglePaidCalendar = () => {
+    if (!isPaidCalOpen) {
+      const anchor = parsedPaidIso || todayISO;
+      const [y, m] = anchor.split('-').map(Number);
+      if (y && m) {
+        setPaidCalYear(y);
+        setPaidCalMonth(m - 1);
+      }
+    }
+    setIsPaidCalOpen((prev) => !prev);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -285,6 +302,16 @@ export function EventFormModal({
       parsedAmount = Math.round(candidate * 100) / 100;
     }
 
+    let isoPaid: string | undefined;
+    if (status === 'Pago' && paidDateInput.trim() !== '') {
+      const parsedPaid = parseDatePTInput(paidDateInput);
+      if (!parsedPaid) {
+        setError('Indique um dia de pagamento válido no formato dd/mm/aaaa.');
+        return;
+      }
+      isoPaid = parsedPaid;
+    }
+
     onSave({
       id: editingEvent?.id,
       date: isoStart,
@@ -293,6 +320,7 @@ export function EventFormModal({
       type,
       amount: parsedAmount,
       status,
+      ...(status === 'Pago' && isoPaid ? { paidDate: isoPaid } : {}),
       notes: notes.trim(),
     });
   };
@@ -638,69 +666,236 @@ export function EventFormModal({
           </div>
 
           {!isMeeting && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="event-amount"
-                  className="block text-xs font-medium text-slate-700 mb-1.5"
-                >
-                  Valor (€) (opcional)
-                </label>
-                <input
-                  id="event-amount"
-                  type="number"
-                  step="0.01"
-                  value={amountStr}
-                  onChange={(e) => setAmountStr(e.target.value)}
-                  placeholder="Ex.: 120,00"
-                  className="w-full px-3 py-2 text-sm text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg tabular-nums placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172A]"
-                />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Opcional. Use valor negativo para despesa.
-                </p>
-              </div>
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="event-amount"
+                    className="block text-xs font-medium text-slate-700 mb-1.5"
+                  >
+                    Valor (€) (opcional)
+                  </label>
+                  <input
+                    id="event-amount"
+                    type="number"
+                    step="0.01"
+                    value={amountStr}
+                    onChange={(e) => setAmountStr(e.target.value)}
+                    placeholder="Ex.: 120,00"
+                    className="w-full px-3 py-2 text-sm text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg tabular-nums placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172A]"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Pode deixar vazio se ainda não souber o valor.
+                  </p>
+                </div>
 
-              <div>
-                <span className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Estado de pagamento
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setStatus('Pago')}
-                    className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                      status === 'Pago'
-                        ? 'bg-emerald-50 text-[#065F46] border-[#059669]'
-                        : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-50'
-                    }`}
-                  >
-                    <CheckCircle2
-                      className={`w-3.5 h-3.5 ${
-                        status === 'Pago' ? 'text-[#059669]' : 'text-slate-400'
+                <div>
+                  <span className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Estado de pagamento
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatus('Pago');
+                        if (!paidDateInput.trim()) {
+                          setPaidDateInput(formatDatePT(todayISO));
+                        }
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                        status === 'Pago'
+                          ? 'bg-emerald-50 text-[#065F46] border-[#059669]'
+                          : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-50'
                       }`}
-                      aria-hidden="true"
-                    />
-                    <span>Pago</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStatus('Pendente')}
-                    className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                      status === 'Pendente'
-                        ? 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f]'
-                        : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-50'
-                    }`}
-                  >
-                    <Clock
-                      className={`w-3.5 h-3.5 ${
-                        status === 'Pendente' ? 'text-[#D99B16]' : 'text-slate-400'
+                    >
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 ${
+                          status === 'Pago' ? 'text-[#059669]' : 'text-slate-400'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>Pago</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatus('Pendente');
+                        setIsPaidCalOpen(false);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                        status === 'Pendente'
+                          ? 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f]'
+                          : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-50'
                       }`}
-                      aria-hidden="true"
-                    />
-                    <span>Pendente</span>
-                  </button>
+                    >
+                      <Clock
+                        className={`w-3.5 h-3.5 ${
+                          status === 'Pendente' ? 'text-[#D99B16]' : 'text-slate-400'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>Pendente</span>
+                    </button>
+                  </div>
                 </div>
               </div>
+
+              {status === 'Pago' && (
+                <div className="space-y-2.5">
+                  <div>
+                    <label
+                      htmlFor="event-paid-date"
+                      className="block text-xs font-medium text-slate-700 mb-1.5"
+                    >
+                      Dia em que foi pago
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="event-paid-date"
+                        type="text"
+                        inputMode="numeric"
+                        value={paidDateInput}
+                        onChange={(e) => setPaidDateInput(e.target.value)}
+                        onBlur={handlePaidDateBlur}
+                        placeholder="dd/mm/aaaa"
+                        className={`w-full pl-3 py-2 text-sm text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg tabular-nums placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172A] ${
+                          paidDateInput ? 'pr-16' : 'pr-10'
+                        }`}
+                      />
+                      <div className="absolute inset-y-1 right-1 flex items-center gap-0.5">
+                        {paidDateInput && (
+                          <button
+                            type="button"
+                            onClick={() => setPaidDateInput('')}
+                            aria-label="Limpar dia de pagamento"
+                            title="Limpar dia de pagamento"
+                            className="w-7 h-7 flex items-center justify-center rounded-md text-slate-400 hover:text-[#0F172A] hover:bg-slate-100 transition-colors cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={togglePaidCalendar}
+                          aria-expanded={isPaidCalOpen}
+                          aria-label="Abrir calendário para dia de pagamento"
+                          title="Selecionar dia em que foi pago"
+                          className={`w-8 h-7 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                            isPaidCalOpen
+                              ? 'bg-[#0F172A] text-white'
+                              : 'text-slate-400 hover:text-[#0F172A] hover:bg-slate-100'
+                          }`}
+                        >
+                          <Calendar className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {isPaidCalOpen && (
+                    <div
+                      aria-label="Calendário de dia de pagamento"
+                      className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaidDateInput(formatDatePT(todayISO));
+                            setIsPaidCalOpen(false);
+                          }}
+                          className="px-2 py-1 text-xs font-medium text-slate-600 hover:text-[#0F172A] hover:bg-white rounded-md transition-colors cursor-pointer"
+                        >
+                          Hoje
+                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (paidCalMonth === 0) {
+                                setPaidCalYear((y) => y - 1);
+                                setPaidCalMonth(11);
+                              } else {
+                                setPaidCalMonth((m) => m - 1);
+                              }
+                            }}
+                            aria-label="Mês anterior"
+                            className="p-1 rounded-md border border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="min-w-[110px] text-center text-xs font-semibold text-[#0F172A] tabular-nums">
+                            {MONTHS_PT[paidCalMonth]} {paidCalYear}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (paidCalMonth === 11) {
+                                setPaidCalYear((y) => y + 1);
+                                setPaidCalMonth(0);
+                              } else {
+                                setPaidCalMonth((m) => m + 1);
+                              }
+                            }}
+                            aria-label="Próximo mês"
+                            className="p-1 rounded-md border border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-7 gap-1">
+                        {WEEKDAYS_SHORT_PT.map((dayLabel) => (
+                          <div
+                            key={dayLabel}
+                            className="text-center text-[11px] font-medium text-slate-500 py-0.5"
+                          >
+                            {dayLabel}
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-7 gap-1">
+                        {Array.from({
+                          length: getFirstWeekdayMondayOffset(paidCalYear, paidCalMonth),
+                        }).map((_, emptyIdx) => (
+                          <div key={`paid-empty-${emptyIdx}`} className="h-8" />
+                        ))}
+
+                        {Array.from({
+                          length: getDaysInMonth(paidCalYear, paidCalMonth),
+                        }).map((_, dayIdx) => {
+                          const day = dayIdx + 1;
+                          const iso = toISODate(paidCalYear, paidCalMonth, day);
+                          const isSelected = parsedPaidIso === iso;
+                          const isToday = iso === todayISO;
+                          return (
+                            <button
+                              key={iso}
+                              type="button"
+                              onClick={() => {
+                                setPaidDateInput(formatDatePT(iso));
+                                setIsPaidCalOpen(false);
+                              }}
+                              aria-label={`${day} de ${MONTHS_PT[paidCalMonth]} de ${paidCalYear}`}
+                              className={`h-8 rounded-md text-xs tabular-nums flex items-center justify-center transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#059669] text-white border border-[#059669] font-semibold'
+                                  : isToday
+                                    ? 'bg-white text-[#0F172A] border border-[#0F172A] font-semibold hover:bg-slate-100'
+                                    : 'bg-white text-slate-700 border border-transparent hover:border-[#E2E8F0] hover:bg-slate-100'
+                              }`}
+                            >
+                              {day}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

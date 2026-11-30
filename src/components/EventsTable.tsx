@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Clock,
   Edit3,
@@ -11,6 +12,7 @@ import {
   Trophy,
   Users,
   Waves,
+  X,
 } from 'lucide-react';
 import type { CalendarEvent, EventType, StatusFilter, TypeFilter } from '../types/calendar';
 import { EVENT_TYPE_THEME } from '../utils/eventTypeTheme';
@@ -20,8 +22,11 @@ import {
   exportEventsToCSV,
   exportEventsToJSON,
   formatCurrencyEUR,
+  formatDatePT,
   formatDateRangePT,
   getEventDayCount,
+  getTodayISO,
+  parseDatePTInput,
 } from '../utils/formatters';
 
 interface EventsTableProps {
@@ -29,6 +34,7 @@ interface EventsTableProps {
   events: CalendarEvent[];
   allEventsCount: number;
   onToggleStatus: (id: string) => void;
+  onUpdatePaidDate: (id: string, paidDate: string) => void;
   onEdit: (event: CalendarEvent) => void;
   onDelete: (id: string) => void;
   onAddNew: () => void;
@@ -53,6 +59,7 @@ export function EventsTable({
   events,
   allEventsCount,
   onToggleStatus,
+  onUpdatePaidDate,
   onEdit,
   onDelete,
   onAddNew,
@@ -62,6 +69,26 @@ export function EventsTable({
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('Todos');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('Todos');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingPaidId, setEditingPaidId] = useState<string | null>(null);
+  const [paidDateDraft, setPaidDateDraft] = useState('');
+  const [paidDateError, setPaidDateError] = useState(false);
+
+  const startEditPaidDate = (ev: CalendarEvent) => {
+    setEditingPaidId(ev.id);
+    setPaidDateDraft(formatDatePT(ev.paidDate || getTodayISO()));
+    setPaidDateError(false);
+  };
+
+  const commitPaidDate = (id: string) => {
+    const iso = parseDatePTInput(paidDateDraft);
+    if (!iso) {
+      setPaidDateError(true);
+      return;
+    }
+    onUpdatePaidDate(id, iso);
+    setEditingPaidId(null);
+    setPaidDateError(false);
+  };
 
   const filteredEvents = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -345,27 +372,90 @@ export function EventsTable({
                         {isMeeting ? (
                           <span className="text-xs text-slate-400">—</span>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => onToggleStatus(ev.id)}
-                            title={
-                              isPaid
-                                ? 'Clique para marcar como Pendente'
-                                : 'Clique para marcar como Pago'
-                            }
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
-                              isPaid
-                                ? 'bg-emerald-50 text-[#065F46] border-emerald-200 hover:bg-emerald-100'
-                                : 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f] hover:bg-[#FEF3C7]'
-                            }`}
-                          >
-                            {isPaid ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[#059669]" aria-hidden="true" />
-                            ) : (
-                              <Clock className="w-3.5 h-3.5 text-[#D99B16]" aria-hidden="true" />
+                          <div className="space-y-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingPaidId === ev.id) setEditingPaidId(null);
+                                onToggleStatus(ev.id);
+                              }}
+                              title={
+                                isPaid
+                                  ? 'Clique para marcar como Pendente'
+                                  : 'Clique para marcar como Pago'
+                              }
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                                isPaid
+                                  ? 'bg-emerald-50 text-[#065F46] border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f] hover:bg-[#FEF3C7]'
+                              }`}
+                            >
+                              {isPaid ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[#059669]" aria-hidden="true" />
+                              ) : (
+                                <Clock className="w-3.5 h-3.5 text-[#D99B16]" aria-hidden="true" />
+                              )}
+                              <span>{ev.status}</span>
+                            </button>
+
+                            {isPaid && (
+                              <div>
+                                {editingPaidId === ev.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={paidDateDraft}
+                                      onChange={(e) => {
+                                        setPaidDateDraft(e.target.value);
+                                        setPaidDateError(false);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          commitPaidDate(ev.id);
+                                        } else if (e.key === 'Escape') {
+                                          setEditingPaidId(null);
+                                        }
+                                      }}
+                                      placeholder="dd/mm/aaaa"
+                                      aria-label="Dia em que foi pago"
+                                      className={`w-24 px-1.5 py-0.5 text-[11px] tabular-nums bg-white border rounded ${
+                                        paidDateError ? 'border-red-500' : 'border-[#E2E8F0]'
+                                      } focus:outline-none focus:ring-1 focus:ring-[#0F172A]`}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => commitPaidDate(ev.id)}
+                                      aria-label="Guardar dia de pagamento"
+                                      className="p-0.5 text-[#047857] hover:bg-emerald-50 rounded cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingPaidId(null)}
+                                      aria-label="Cancelar edição da data de pagamento"
+                                      className="p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditPaidDate(ev)}
+                                    title="Clique para alterar o dia de pagamento"
+                                    className="block text-[11px] text-slate-500 hover:text-[#0F172A] hover:underline underline-offset-2 tabular-nums cursor-pointer"
+                                  >
+                                    {ev.paidDate
+                                      ? `Pago em ${formatDatePT(ev.paidDate)}`
+                                      : 'Definir dia pago'}
+                                  </button>
+                                )}
+                              </div>
                             )}
-                            <span>{ev.status}</span>
-                          </button>
+                          </div>
                         )}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -458,26 +548,87 @@ export function EventsTable({
                     <p className="text-xs text-slate-600">{ev.notes}</p>
                   )}
 
-                  <div className="flex items-center justify-between pt-1">
+                  <div className="flex items-center justify-between gap-2 pt-1">
                     {isMeeting ? (
                       <span className="text-xs text-slate-400">Sem valor associado</span>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => onToggleStatus(ev.id)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
-                          isPaid
-                            ? 'bg-emerald-50 text-[#065F46] border-emerald-200'
-                            : 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f]'
-                        }`}
-                      >
-                        {isPaid ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#059669]" aria-hidden="true" />
-                        ) : (
-                          <Clock className="w-3.5 h-3.5 text-[#D99B16]" aria-hidden="true" />
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingPaidId === ev.id) setEditingPaidId(null);
+                            onToggleStatus(ev.id);
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                            isPaid
+                              ? 'bg-emerald-50 text-[#065F46] border-emerald-200'
+                              : 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f]'
+                          }`}
+                        >
+                          {isPaid ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#059669]" aria-hidden="true" />
+                          ) : (
+                            <Clock className="w-3.5 h-3.5 text-[#D99B16]" aria-hidden="true" />
+                          )}
+                          <span>{ev.status}</span>
+                        </button>
+                        {isPaid && (
+                          <div>
+                            {editingPaidId === ev.id ? (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={paidDateDraft}
+                                  onChange={(e) => {
+                                    setPaidDateDraft(e.target.value);
+                                    setPaidDateError(false);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      commitPaidDate(ev.id);
+                                    } else if (e.key === 'Escape') {
+                                      setEditingPaidId(null);
+                                    }
+                                  }}
+                                  placeholder="dd/mm/aaaa"
+                                  aria-label="Dia em que foi pago"
+                                  className={`w-24 px-1.5 py-1 text-xs tabular-nums bg-white border rounded ${
+                                    paidDateError ? 'border-red-500' : 'border-[#E2E8F0]'
+                                  } focus:outline-none focus:ring-1 focus:ring-[#0F172A]`}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => commitPaidDate(ev.id)}
+                                  aria-label="Guardar dia de pagamento"
+                                  className="p-1 text-[#047857] hover:bg-emerald-50 rounded cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPaidId(null)}
+                                  aria-label="Cancelar"
+                                  className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => startEditPaidDate(ev)}
+                                className="block text-[11px] text-slate-500 hover:text-[#0F172A] hover:underline underline-offset-2 tabular-nums cursor-pointer"
+                              >
+                                {ev.paidDate
+                                  ? `Pago em ${formatDatePT(ev.paidDate)}`
+                                  : 'Definir dia pago'}
+                              </button>
+                            )}
+                          </div>
                         )}
-                        <span>{ev.status}</span>
-                      </button>
+                      </div>
                     )}
 
                     {isConfirmingDelete ? (

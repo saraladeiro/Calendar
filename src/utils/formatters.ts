@@ -51,6 +51,30 @@ export function formatDatePT(isoDate: string): string {
   return `${d}/${m}/${y}`;
 }
 
+export function parseDatePTInput(raw: string): string | null {
+  const match = raw.trim().match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})$/);
+  if (!match) return null;
+
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1900 || year > 2100) {
+    return null;
+  }
+
+  const candidate = new Date(year, month - 1, day);
+  if (
+    candidate.getFullYear() !== year ||
+    candidate.getMonth() !== month - 1 ||
+    candidate.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 export function formatDateRangePT(startDate: string, endDate?: string): string {
   if (!endDate || endDate <= startDate) {
     return formatDatePT(startDate);
@@ -147,7 +171,16 @@ function escapeCsvCell(value: string): string {
 }
 
 export function exportEventsToCSV(events: CalendarEvent[], filename: string): void {
-  const headers = ['Data Início', 'Data Fim', 'Título', 'Tipo', 'Valor (EUR)', 'Estado', 'Notas'];
+  const headers = [
+    'Data Início',
+    'Data Fim',
+    'Título',
+    'Tipo',
+    'Valor (EUR)',
+    'Estado',
+    'Data Pagamento',
+    'Notas',
+  ];
   const sorted = [...events].sort((a, b) => a.date.localeCompare(b.date));
   const rows = sorted.map((ev) => [
     escapeCsvCell(formatDatePT(ev.date)),
@@ -156,6 +189,11 @@ export function exportEventsToCSV(events: CalendarEvent[], filename: string): vo
     escapeCsvCell(ev.type),
     escapeCsvCell(ev.type === 'Reunião' ? '—' : ev.amount.toFixed(2).replace('.', ',')),
     escapeCsvCell(ev.type === 'Reunião' ? '—' : ev.status),
+    escapeCsvCell(
+      ev.type !== 'Reunião' && ev.status === 'Pago' && ev.paidDate
+        ? formatDatePT(ev.paidDate)
+        : '—'
+    ),
     escapeCsvCell(ev.notes || ''),
   ]);
 
@@ -256,6 +294,13 @@ export function parseImportedJSON(rawText: string): CalendarEvent[] {
       typeof obj.googleEventId === 'string' && obj.googleEventId.length > 0
         ? obj.googleEventId
         : undefined;
+    const paidDate =
+      typeof obj.paidDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(obj.paidDate) &&
+      type !== 'Reunião' &&
+      status === 'Pago'
+        ? obj.paidDate
+        : undefined;
 
     if (date && title && amount !== null) {
       validEvents.push({
@@ -266,6 +311,7 @@ export function parseImportedJSON(rawText: string): CalendarEvent[] {
         type,
         amount,
         status,
+        ...(paidDate ? { paidDate } : {}),
         notes,
         createdAt,
         ...(googleEventId ? { googleEventId } : {}),

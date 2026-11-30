@@ -29,6 +29,7 @@ interface GoogleCalendarModalProps {
   isLoggingIn: boolean;
   isAutoSyncing: boolean;
   lastSyncAt: string | null;
+  autoImportGoogle: boolean;
   localYearEvents: CalendarEvent[];
   allLocalEvents: CalendarEvent[];
   onClose: () => void;
@@ -36,13 +37,11 @@ interface GoogleCalendarModalProps {
   onSignOut: () => Promise<void>;
   onTokenExpired: () => void;
   onSyncNow: () => Promise<void>;
+  onToggleAutoImport: (enabled: boolean) => void;
   onImportEvents: (newEvents: CalendarEvent[]) => void;
+  onRemoveLocalOnly: (eventIds: string[]) => void;
   onRequestGoogleSend: (
     eventsToSend: CalendarEvent[],
-    preview: GoogleMutationPreview
-  ) => void;
-  onRequestGoogleDelete: (
-    event: CalendarEvent,
     preview: GoogleMutationPreview
   ) => void;
 }
@@ -55,6 +54,7 @@ export function GoogleCalendarModal({
   isLoggingIn,
   isAutoSyncing,
   lastSyncAt,
+  autoImportGoogle,
   localYearEvents,
   allLocalEvents,
   onClose,
@@ -62,9 +62,10 @@ export function GoogleCalendarModal({
   onSignOut,
   onTokenExpired,
   onSyncNow,
+  onToggleAutoImport,
   onImportEvents,
+  onRemoveLocalOnly,
   onRequestGoogleSend,
-  onRequestGoogleDelete,
 }: GoogleCalendarModalProps) {
   const [activeTab, setActiveTab] = useState<'export' | 'import'>('export');
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEventItem[]>([]);
@@ -92,15 +93,11 @@ export function GoogleCalendarModal({
       setGoogleEvents(items);
 
       const defaultTypes: Record<string, EventType> = {};
-      const defaultSelected = new Set<string>();
       for (const item of items) {
         defaultTypes[item.id] = inferEventTypeFromText(item.summary, item.description);
-        if (!existingGoogleIds.has(item.id)) {
-          defaultSelected.add(item.id);
-        }
       }
       setImportTypes(defaultTypes);
-      setSelectedImportIds(defaultSelected);
+      setSelectedImportIds(new Set());
     } catch (err) {
       if (err instanceof GoogleAuthExpiredError) {
         onTokenExpired();
@@ -175,15 +172,17 @@ export function GoogleCalendarModal({
           title: item.summary,
           type,
           amount: 0,
-          status: 'Pago',
+          status: 'Pendente',
           notes: noteParts.join(' — '),
           createdAt: new Date().toISOString(),
           googleEventId: item.id,
+          importedFromGoogle: true,
         };
       });
 
     if (toImport.length > 0) {
       onImportEvents(toImport);
+      setSelectedImportIds(new Set());
     }
   };
 
@@ -255,7 +254,7 @@ export function GoogleCalendarModal({
                 Ligar à sua conta Google
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Ao iniciar sessão com o Google, os novos compromissos do Google Calendar são importados automaticamente e qualquer evento criado ou alterado aqui pode ser sincronizado de imediato.
+                Ao iniciar sessão com o Google, os eventos que criar ou ligar nesta aplicação sincronizam com o seu Google Calendar, podendo também escolher manualmente os eventos a importar.
               </p>
             </div>
 
@@ -313,48 +312,69 @@ export function GoogleCalendarModal({
         ) : (
           <>
             {/* Connected Account Bar + Auto-Sync Status */}
-            <div className="px-6 py-3 bg-slate-50 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5 min-w-0">
-                <div className="flex items-center gap-2 text-xs text-slate-600 min-w-0">
-                  <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" aria-hidden="true" />
-                  <span className="truncate">
-                    Ligado como{' '}
-                    <strong className="text-[#0F172A]">
-                      {user?.email || user?.displayName}
-                    </strong>
-                  </span>
+            <div className="px-6 py-3 bg-slate-50 border-b border-[#E2E8F0]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-2 text-xs text-slate-600 min-w-0">
+                    <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      Ligado como{' '}
+                      <strong className="text-[#0F172A]">
+                        {user?.email || user?.displayName}
+                      </strong>
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 pl-6 tabular-nums">
+                    {isAutoSyncing
+                      ? 'A atualizar do Google Calendar...'
+                      : autoImportGoogle
+                        ? lastSyncAt
+                          ? `Importação automática ativa · Última leitura às ${lastSyncAt}`
+                          : 'Importação automática ativa'
+                        : lastSyncAt
+                          ? `Atualiza apenas eventos já ligados · Última leitura às ${lastSyncAt}`
+                          : 'Atualiza apenas eventos já ligados'}
+                  </p>
                 </div>
-                <p className="text-[11px] text-slate-500 pl-6 tabular-nums">
-                  {isAutoSyncing
-                    ? 'A atualizar do Google Calendar...'
-                    : lastSyncAt
-                      ? `Atualização automática ativa · Última leitura às ${lastSyncAt}`
-                      : 'Atualização automática ativa'}
-                </p>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isAutoSyncing}
+                    onClick={() => void onSyncNow()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-100 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${isAutoSyncing ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>Atualizar agora</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onSignOut()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-[#0F172A] hover:bg-slate-200/60 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Sair</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={isAutoSyncing}
-                  onClick={() => void onSyncNow()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-100 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${isAutoSyncing ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>Atualizar agora</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onSignOut()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-[#0F172A] hover:bg-slate-200/60 rounded-md transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Sair</span>
-                </button>
-              </div>
+              <label className="mt-2.5 pt-2.5 border-t border-slate-200/80 flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoImportGoogle}
+                  onChange={(e) => onToggleAutoImport(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0F172A] focus:ring-[#0F172A]"
+                />
+                <span className="text-xs text-slate-600 leading-snug">
+                  <strong className="font-medium text-[#0F172A]">
+                    Importar novos eventos do Google automaticamente
+                  </strong>{' '}
+                  — Desative para impedir que compromissos pessoais do seu Google Calendar sejam importados sem escolher primeiro.
+                </span>
+              </label>
             </div>
 
             {/* Tabs */}
@@ -389,7 +409,7 @@ export function GoogleCalendarModal({
                 <>
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs text-slate-600">
-                      Novos eventos do Google Calendar são adicionados automaticamente ao abrir e a cada atualização.
+                      Escolha apenas os eventos do Google Calendar que pretende adicionar a esta aplicação.
                     </p>
                     <button
                       type="button"
@@ -491,8 +511,78 @@ export function GoogleCalendarModal({
               ) : (
                 <>
                   <p className="text-xs text-slate-600">
-                    Ao criar, editar ou apagar um evento na aplicação com a conta ligada, a sincronização com o Google Calendar é proposta de imediato. Também pode sincronizar em lote abaixo.
+                    Ao criar, editar ou apagar um evento na aplicação com a conta ligada, a sincronização com o Google Calendar é proposta de imediato.
                   </p>
+
+                  {localYearEvents.some((e) => Boolean(e.googleEventId)) && (
+                    <div className="p-3 bg-slate-50 border border-[#E2E8F0] rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        Entraram eventos do Google que não pretendia? Selecione-os e clique em{' '}
+                        <strong className="font-medium text-[#0F172A]">Remover desta app</strong>{' '}
+                        para os limpar apenas daqui (continuam no Google Calendar).
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedExportIds(
+                              new Set(
+                                localYearEvents
+                                  .filter((e) => !e.googleEventId)
+                                  .map((e) => e.id)
+                              )
+                            )
+                          }
+                          className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                        >
+                          Por enviar ({localYearEvents.filter((e) => !e.googleEventId).length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const likelyImported = localYearEvents.filter(
+                              (e) =>
+                                Boolean(e.googleEventId) &&
+                                (e.importedFromGoogle ||
+                                  (e.amount === 0 && !e.paidDate))
+                            );
+                            const fallbackSynced = localYearEvents.filter((e) =>
+                              Boolean(e.googleEventId)
+                            );
+                            const target =
+                              likelyImported.length > 0
+                                ? likelyImported
+                                : fallbackSynced;
+                            setSelectedExportIds(new Set(target.map((e) => e.id)));
+                          }}
+                          className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-[#E2E8F0] rounded-md hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                        >
+                          Vindos do Google (
+                          {
+                            localYearEvents.filter(
+                              (e) =>
+                                Boolean(e.googleEventId) &&
+                                (e.importedFromGoogle ||
+                                  (e.amount === 0 && !e.paidDate))
+                            ).length ||
+                              localYearEvents.filter((e) =>
+                                Boolean(e.googleEventId)
+                              ).length
+                          }
+                          )
+                        </button>
+                        {selectedExportIds.size > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedExportIds(new Set())}
+                            className="px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-[#0F172A] cursor-pointer"
+                          >
+                            Limpar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {localYearEvents.length === 0 ? (
                     <div className="py-10 text-center text-sm text-slate-500">
@@ -543,30 +633,18 @@ export function GoogleCalendarModal({
                                   isSynced ? 'text-[#047857] font-medium' : 'text-slate-400'
                                 }`}
                               >
-                                {isSynced ? 'Sincronizado' : 'Por enviar'}
+                                {ev.importedFromGoogle
+                                  ? 'Importado do Google'
+                                  : isSynced
+                                    ? 'Sincronizado'
+                                    : 'Por enviar'}
                               </span>
                               {isSynced && (
                                 <button
                                   type="button"
-                                  title="Remover do Google Calendar"
-                                  aria-label={`Remover ${ev.title} do Google Calendar`}
-                                  onClick={() =>
-                                    onRequestGoogleDelete(ev, {
-                                      action: 'delete',
-                                      title: 'Remover do Google Calendar',
-                                      description:
-                                        'Tem a certeza de que pretende apagar este evento do seu Google Calendar? O evento continuará guardado localmente na aplicação.',
-                                      items: [
-                                        {
-                                          id: ev.id,
-                                          title: ev.title,
-                                          date: ev.date,
-                                          endDate: ev.endDate,
-                                        },
-                                      ],
-                                      confirmLabel: 'Remover do Google',
-                                    })
-                                  }
+                                  title="Remover apenas desta aplicação (mantém no Google Calendar)"
+                                  aria-label={`Remover ${ev.title} apenas desta aplicação`}
+                                  onClick={() => onRemoveLocalOnly([ev.id])}
                                   className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -583,7 +661,7 @@ export function GoogleCalendarModal({
             </div>
 
             {/* Footer */}
-            <div className="px-6 py-4 border-t border-[#E2E8F0] bg-slate-50 flex items-center justify-between gap-3">
+            <div className="px-6 py-4 border-t border-[#E2E8F0] bg-slate-50 flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={onClose}
@@ -615,15 +693,48 @@ export function GoogleCalendarModal({
                   </span>
                 </button>
               ) : (
-                <button
-                  type="button"
-                  disabled={selectedExportIds.size === 0}
-                  onClick={handlePrepareExport}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-[#0F172A] rounded-lg hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" aria-hidden="true" />
-                  <span>Sincronizar selecionados ({selectedExportIds.size})</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(() => {
+                    const selectedSyncedIds = localYearEvents
+                      .filter(
+                        (ev) =>
+                          selectedExportIds.has(ev.id) && Boolean(ev.googleEventId)
+                      )
+                      .map((ev) => ev.id);
+
+                    return (
+                      selectedSyncedIds.length > 0 && (
+                        <button
+                          type="button"
+                          title="Apaga estes eventos apenas desta aplicação. Continuam no seu Google Calendar."
+                          onClick={() => {
+                            onRemoveLocalOnly(selectedSyncedIds);
+                            setSelectedExportIds((prev) => {
+                              const next = new Set(prev);
+                              for (const id of selectedSyncedIds) next.delete(id);
+                              return next;
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          <span>
+                            Remover desta app ({selectedSyncedIds.length})
+                          </span>
+                        </button>
+                      )
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    disabled={selectedExportIds.size === 0}
+                    onClick={handlePrepareExport}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-[#0F172A] rounded-lg hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" aria-hidden="true" />
+                    <span>Sincronizar selecionados ({selectedExportIds.size})</span>
+                  </button>
+                </div>
               )}
             </div>
           </>

@@ -58,6 +58,7 @@ import {
 
 const STORAGE_KEY = 'calendario_eventos_v1';
 const DISMISSED_GOOGLE_KEY = 'calendario_dismissed_google_v1';
+const AUTO_IMPORT_GOOGLE_KEY = 'calendario_google_auto_import_v1';
 const AUTO_SYNC_INTERVAL_MS = 60_000;
 
 interface Notice {
@@ -97,6 +98,14 @@ function loadDismissedGoogleIds(): string[] {
       : [];
   } catch {
     return [];
+  }
+}
+
+function loadAutoImportGoogle(): boolean {
+  try {
+    return localStorage.getItem(AUTO_IMPORT_GOOGLE_KEY) === 'true';
+  } catch {
+    return false;
   }
 }
 
@@ -140,14 +149,19 @@ export default function App() {
   const [isProcessingGoogle, setIsProcessingGoogle] = useState(false);
   const [isAutoSyncing, setIsAutoSyncing] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [autoImportGoogle, setAutoImportGoogle] = useState<boolean>(
+    loadAutoImportGoogle
+  );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const eventsRef = useRef(events);
   const dismissedRef = useRef(dismissedGoogleIds);
+  const autoImportRef = useRef(autoImportGoogle);
   const isSyncingRef = useRef(false);
 
   eventsRef.current = events;
   dismissedRef.current = dismissedGoogleIds;
+  autoImportRef.current = autoImportGoogle;
 
   // Sync events to localStorage
   useEffect(() => {
@@ -165,6 +179,14 @@ export default function App() {
       // Ignore storage quota issues for dismissed IDs
     }
   }, [dismissedGoogleIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(AUTO_IMPORT_GOOGLE_KEY, String(autoImportGoogle));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [autoImportGoogle]);
 
   // Initialize Firebase Google Auth listener
   useEffect(() => {
@@ -240,30 +262,33 @@ export default function App() {
           return ev;
         });
 
-        // Add newly created Google Calendar events automatically
+        // Add newly created Google Calendar events only if auto-import is enabled
         const newEvents: CalendarEvent[] = [];
-        for (const item of googleItems) {
-          if (existingGoogleIds.has(item.id) || dismissedSet.has(item.id)) {
-            continue;
+        if (autoImportRef.current) {
+          for (const item of googleItems) {
+            if (existingGoogleIds.has(item.id) || dismissedSet.has(item.id)) {
+              continue;
+            }
+            const inferredType = inferEventTypeFromText(
+              item.summary,
+              item.description
+            );
+            const noteParts = [item.location, item.description].filter(Boolean);
+            newEvents.push({
+              id: generateId(),
+              date: item.date,
+              ...(item.endDate ? { endDate: item.endDate } : {}),
+              title: item.summary,
+              type: inferredType,
+              amount: 0,
+              status: 'Pendente',
+              notes: noteParts.join(' — '),
+              createdAt: new Date().toISOString(),
+              googleEventId: item.id,
+              importedFromGoogle: true,
+            });
+            addedCount += 1;
           }
-          const inferredType = inferEventTypeFromText(
-            item.summary,
-            item.description
-          );
-          const noteParts = [item.location, item.description].filter(Boolean);
-          newEvents.push({
-            id: generateId(),
-            date: item.date,
-            ...(item.endDate ? { endDate: item.endDate } : {}),
-            title: item.summary,
-            type: inferredType,
-            amount: 0,
-            status: 'Pago',
-            notes: noteParts.join(' — '),
-            createdAt: new Date().toISOString(),
-            googleEventId: item.id,
-          });
-          addedCount += 1;
         }
 
         if (addedCount > 0 || updatedCount > 0) {
@@ -347,9 +372,14 @@ export default function App() {
     type: EventType;
     amount: number;
     status: PaymentStatus;
+    paidDate?: string;
     notes: string;
   }) => {
     const eventYear = Number(data.date.slice(0, 4));
+    const normalizedPaidDate =
+      data.type !== 'Reunião' && data.status === 'Pago' && data.paidDate
+        ? data.paidDate
+        : undefined;
     let savedEvent: CalendarEvent;
 
     if (data.id) {
@@ -362,6 +392,7 @@ export default function App() {
         type: data.type,
         amount: data.amount,
         status: data.status,
+        ...(normalizedPaidDate ? { paidDate: normalizedPaidDate } : {}),
         notes: data.notes,
         createdAt: existing?.createdAt ?? new Date().toISOString(),
         googleEventId: existing?.googleEventId,
@@ -379,6 +410,7 @@ export default function App() {
         type: data.type,
         amount: data.amount,
         status: data.status,
+        ...(normalizedPaidDate ? { paidDate: normalizedPaidDate } : {}),
         notes: data.notes,
         createdAt: new Date().toISOString(),
       };
@@ -462,13 +494,25 @@ export default function App() {
   };
 
   const handleToggleStatus = (id: string) => {
+    const today = getTodayISO();
+    setEvents((prev) =>
+      prev.map((ev) => {
+        if (ev.id !== id) return ev;
+        if (ev.status === 'Pago') {
+          return { ...ev, status: 'Pendente', paidDate: undefined };
+        }
+        return { ...ev, status: 'Pago', paidDate: ev.paidDate || today };
+      })
+    );
+  };
+
+  const handleUpdatePaidDate = (id: string, paidDate: string) => {
     setEvents((prev) =>
       prev.map((ev) =>
-        ev.id === id
-          ? { ...ev, status: ev.status === 'Pago' ? 'Pendente' : 'Pago' }
-          : ev
+        ev.id === id ? { ...ev, status: 'Pago', paidDate } : ev
       )
     );
+    showNotice('success', 'Dia de pagamento atualizado.');
   };
 
   const handleTriggerImport = () => {
@@ -524,7 +568,7 @@ export default function App() {
       const result = await googleSignIn();
       setGoogleUser(result.user);
       setGoogleToken(result.accessToken);
-      showNotice('success', 'Conta Google ligada. Atualização automática ativa.');
+      showNotice('success', 'Conta Google ligada.');
 
       await syncFromGoogle(result.accessToken, true);
 
@@ -593,6 +637,47 @@ export default function App() {
       'success',
       `${newEvents.length} ${newEvents.length === 1 ? 'evento importado' : 'eventos importados'} do Google Calendar.`
     );
+  };
+
+  const handleRemoveLocalOnly = (eventIds: string[]) => {
+    if (eventIds.length === 0) return;
+    const idSet = new Set(eventIds);
+    const removedGoogleIds = events
+      .filter((ev) => idSet.has(ev.id) && ev.googleEventId)
+      .map((ev) => ev.googleEventId as string);
+
+    if (removedGoogleIds.length > 0) {
+      setDismissedGoogleIds((prev) => {
+        const merged = new Set(prev);
+        for (const gId of removedGoogleIds) merged.add(gId);
+        return Array.from(merged);
+      });
+    }
+
+    setEvents((prev) => prev.filter((ev) => !idSet.has(ev.id)));
+    showNotice(
+      'success',
+      `${eventIds.length} ${
+        eventIds.length === 1
+          ? 'evento removido apenas desta aplicação (mantido no Google Calendar).'
+          : 'eventos removidos apenas desta aplicação (mantidos no Google Calendar).'
+      }`
+    );
+  };
+
+  const handleToggleAutoImport = (enabled: boolean) => {
+    setAutoImportGoogle(enabled);
+    autoImportRef.current = enabled;
+    if (enabled && googleToken) {
+      void syncFromGoogle(googleToken, true);
+    } else {
+      showNotice(
+        'success',
+        enabled
+          ? 'Importação automática do Google Calendar ativada.'
+          : 'Importação automática desativada. Novos eventos pessoais não serão adicionados.'
+      );
+    }
   };
 
   const handleExecutePendingGoogleAction = async () => {
@@ -794,7 +879,7 @@ export default function App() {
                     isGoogleConnected ? 'text-[#047857] font-medium' : 'text-slate-400'
                   }`}
                 >
-                  {isGoogleConnected ? 'Auto ativo' : 'Ligar'}
+                  {isGoogleConnected ? 'Ligado' : 'Ligar'}
                 </span>
               </button>
             </div>
@@ -928,6 +1013,7 @@ export default function App() {
                 events={yearEvents}
                 allEventsCount={yearEvents.length}
                 onToggleStatus={handleToggleStatus}
+                onUpdatePaidDate={handleUpdatePaidDate}
                 onEdit={openEditForm}
                 onDelete={handleDeleteEvent}
                 onAddNew={() => openCreateForm()}
@@ -1010,6 +1096,7 @@ export default function App() {
         onEditEvent={(ev) => openEditForm(ev)}
         onDeleteEvent={handleDeleteEvent}
         onToggleStatus={handleToggleStatus}
+        onUpdatePaidDate={handleUpdatePaidDate}
       />
 
       {/* Add / Edit Event Modal */}
@@ -1041,6 +1128,7 @@ export default function App() {
         isLoggingIn={isLoggingInGoogle}
         isAutoSyncing={isAutoSyncing}
         lastSyncAt={lastSyncAt}
+        autoImportGoogle={autoImportGoogle}
         localYearEvents={yearEvents}
         allLocalEvents={events}
         onClose={() => setIsGoogleModalOpen(false)}
@@ -1048,18 +1136,11 @@ export default function App() {
         onSignOut={handleGoogleSignOut}
         onTokenExpired={handleGoogleTokenExpired}
         onSyncNow={() => syncFromGoogle(undefined, true)}
+        onToggleAutoImport={handleToggleAutoImport}
         onImportEvents={handleImportFromGoogle}
+        onRemoveLocalOnly={handleRemoveLocalOnly}
         onRequestGoogleSend={(eventsToSend, preview) =>
           setPendingGoogleAction({ kind: 'send', events: eventsToSend, preview })
-        }
-        onRequestGoogleDelete={(event, preview) =>
-          event.googleEventId &&
-          setPendingGoogleAction({
-            kind: 'delete',
-            eventId: event.id,
-            googleEventId: event.googleEventId,
-            preview,
-          })
         }
       />
 

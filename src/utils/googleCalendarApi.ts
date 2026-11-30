@@ -1,4 +1,5 @@
 import type { CalendarEvent, EventType } from '../types/calendar';
+import { formatDatePT } from './formatters';
 import { clearAccessToken } from './googleAuth';
 
 const CALENDAR_API_BASE =
@@ -142,9 +143,15 @@ export async function fetchGoogleEventsForYear(
 function buildGoogleEventPayload(ev: CalendarEvent) {
   const lines: string[] = [`Tipo: ${ev.type}`];
   if (ev.type !== 'Reunião') {
-    lines.push(
-      `Valor: ${ev.amount.toFixed(2).replace('.', ',')} € (${ev.status})`
-    );
+    const statusText =
+      ev.status === 'Pago' && ev.paidDate
+        ? `Pago em ${formatDatePT(ev.paidDate)}`
+        : ev.status;
+    const amountText =
+      ev.amount === 0
+        ? 'Valor por definir'
+        : `${ev.amount.toFixed(2).replace('.', ',')} €`;
+    lines.push(`${amountText} (${statusText})`);
   }
   if (ev.notes.trim()) {
     lines.push('', ev.notes.trim());

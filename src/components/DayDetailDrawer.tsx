@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
   Edit3,
@@ -15,9 +16,12 @@ import type { CalendarEvent } from '../types/calendar';
 import { EVENT_TYPE_THEME } from '../utils/eventTypeTheme';
 import {
   formatCurrencyEUR,
+  formatDatePT,
   formatDateRangePT,
   formatLongDatePT,
   getEventDayCount,
+  getTodayISO,
+  parseDatePTInput,
 } from '../utils/formatters';
 
 interface DayDetailDrawerProps {
@@ -28,6 +32,7 @@ interface DayDetailDrawerProps {
   onEditEvent: (event: CalendarEvent) => void;
   onDeleteEvent: (id: string) => void;
   onToggleStatus: (id: string) => void;
+  onUpdatePaidDate: (id: string, paidDate: string) => void;
 }
 
 export function DayDetailDrawer({
@@ -38,12 +43,34 @@ export function DayDetailDrawer({
   onEditEvent,
   onDeleteEvent,
   onToggleStatus,
+  onUpdatePaidDate,
 }: DayDetailDrawerProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingPaidId, setEditingPaidId] = useState<string | null>(null);
+  const [paidDateDraft, setPaidDateDraft] = useState('');
+  const [paidDateError, setPaidDateError] = useState(false);
 
   useEffect(() => {
     setConfirmDeleteId(null);
+    setEditingPaidId(null);
   }, [date]);
+
+  const startEditPaidDate = (ev: CalendarEvent) => {
+    setEditingPaidId(ev.id);
+    setPaidDateDraft(formatDatePT(ev.paidDate || getTodayISO()));
+    setPaidDateError(false);
+  };
+
+  const commitPaidDate = (id: string) => {
+    const iso = parseDatePTInput(paidDateDraft);
+    if (!iso) {
+      setPaidDateError(true);
+      return;
+    }
+    onUpdatePaidDate(id, iso);
+    setEditingPaidId(null);
+    setPaidDateError(false);
+  };
 
   useEffect(() => {
     if (!date) return;
@@ -201,30 +228,93 @@ export function DayDetailDrawer({
                         </p>
                       )}
 
-                      <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-start justify-between gap-2 pt-1">
                         {isMeeting ? (
                           <span className="text-xs text-slate-400">
                             Sem valor financeiro
                           </span>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => onToggleStatus(ev.id)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
-                              isPaid
-                                ? 'bg-emerald-50 text-[#065F46] border-emerald-200 hover:bg-emerald-100'
-                                : 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f] hover:bg-[#FEF3C7]'
-                            }`}
-                          >
-                            {isPaid ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[#059669]" aria-hidden="true" />
-                            ) : (
-                              <Clock className="w-3.5 h-3.5 text-[#D99B16]" aria-hidden="true" />
+                          <div className="space-y-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingPaidId === ev.id) setEditingPaidId(null);
+                                onToggleStatus(ev.id);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                                isPaid
+                                  ? 'bg-emerald-50 text-[#065F46] border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-[#FEF9E7] text-[#78350F] border-[#f2bf3f] hover:bg-[#FEF3C7]'
+                              }`}
+                            >
+                              {isPaid ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[#059669]" aria-hidden="true" />
+                              ) : (
+                                <Clock className="w-3.5 h-3.5 text-[#D99B16]" aria-hidden="true" />
+                              )}
+                              <span>
+                                {isPaid ? 'Pago (alterar)' : 'Pendente (marcar pago)'}
+                              </span>
+                            </button>
+
+                            {isPaid && (
+                              <div>
+                                {editingPaidId === ev.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={paidDateDraft}
+                                      onChange={(e) => {
+                                        setPaidDateDraft(e.target.value);
+                                        setPaidDateError(false);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          commitPaidDate(ev.id);
+                                        } else if (e.key === 'Escape') {
+                                          setEditingPaidId(null);
+                                        }
+                                      }}
+                                      placeholder="dd/mm/aaaa"
+                                      aria-label="Dia em que foi pago"
+                                      className={`w-24 px-1.5 py-1 text-xs tabular-nums bg-white border rounded ${
+                                        paidDateError ? 'border-red-500' : 'border-[#E2E8F0]'
+                                      } focus:outline-none focus:ring-1 focus:ring-[#0F172A]`}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => commitPaidDate(ev.id)}
+                                      aria-label="Guardar dia de pagamento"
+                                      className="p-1 text-[#047857] hover:bg-emerald-50 rounded cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingPaidId(null)}
+                                      aria-label="Cancelar"
+                                      className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditPaidDate(ev)}
+                                    title="Clique para alterar o dia de pagamento"
+                                    className="block text-[11px] text-slate-500 hover:text-[#0F172A] hover:underline underline-offset-2 tabular-nums cursor-pointer"
+                                  >
+                                    {ev.paidDate
+                                      ? `Pago em ${formatDatePT(ev.paidDate)}`
+                                      : 'Definir dia pago'}
+                                  </button>
+                                )}
+                              </div>
                             )}
-                            <span>
-                              {isPaid ? 'Pago (alterar)' : 'Pendente (marcar pago)'}
-                            </span>
-                          </button>
+                          </div>
                         )}
 
                         {isConfirming ? (

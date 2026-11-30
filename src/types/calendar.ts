@@ -10,9 +10,11 @@ export interface CalendarEvent {
   type: EventType;
   amount: number;
   status: PaymentStatus;
+  paidDate?: string; // YYYY-MM-DD (data em que foi pago)
   notes: string;
   createdAt: string;
   googleEventId?: string;
+  importedFromGoogle?: boolean;
 }
 
 export type AppView = 'anual' | 'lista' | 'resumo';
